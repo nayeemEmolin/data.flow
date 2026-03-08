@@ -1,246 +1,324 @@
-import React, { useState, useEffect, useRef } from "react";
-import * as XLSX from "xlsx";
-import { Line, Bar, Pie } from "react-chartjs-2";
-import { motion } from "framer-motion";
-import {
-  Chart as ChartJS,
-  LineElement,
-  BarElement,
-  ArcElement,
-  CategoryScale,
-  LinearScale,
-  Tooltip,
-  Legend,
-} from "chart.js";
-import html2canvas from "html2canvas";
-import { saveAs } from "file-saver";
-import CCapture from "ccapture.js";
-
-ChartJS.register(
-  LineElement,
-  BarElement,
-  ArcElement,
-  CategoryScale,
-  LinearScale,
-  Tooltip,
-  Legend
-);
-
-export default function ExcelVisualizer() {
-  const [sheets, setSheets] = useState([]);
-  const [selectedSheet, setSelectedSheet] = useState("");
-  const [rawData, setRawData] = useState([]);
-  const [data, setData] = useState([]);
-  const [animatedData, setAnimatedData] = useState([]);
-  const [labels, setLabels] = useState([]);
-  const [chartType, setChartType] = useState("line");
-  const [xIndex, setXIndex] = useState(0);
-  const [yIndex, setYIndex] = useState(1);
-  const [threshold, setThreshold] = useState(0);
-  const [dateRange, setDateRange] = useState({ from: "", to: "" });
-  const [playing, setPlaying] = useState(true);
-  const intervalRef = useRef(null);
-  const chartRef = useRef();
-
-  useEffect(() => {
-    if (playing && data.length > 0) {
-      let i = animatedData.length;
-      intervalRef.current = setInterval(() => {
-        setAnimatedData((prev) => [...prev, data[i]]);
-        i++;
-        if (i >= data.length) clearInterval(intervalRef.current);
-      }, 100);
-      return () => clearInterval(intervalRef.current);
-    }
-  }, [data, playing]);
-
-  const handleFileUpload = (e) => {
-    const file = e.target.files[0];
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const bstr = evt.target.result;
-      const wb = XLSX.read(bstr, { type: "binary" });
-      setSheets(wb.SheetNames);
-      setSelectedSheet(wb.SheetNames[0]);
-      loadSheet(wb, wb.SheetNames[0]);
-    };
-    reader.readAsBinaryString(file);
-  };
-
-  const loadSheet = (wb, sheetName) => {
-    const ws = wb.Sheets[sheetName];
-    const jsonData = XLSX.utils.sheet_to_json(ws, { header: 1 });
-    setRawData(jsonData.slice(1));
-    applyFilters(jsonData.slice(1));
-  };
-
-  const applyFilters = (rows) => {
-    const filtered = rows.filter((row) => {
-      const yVal = parseFloat(row[yIndex]);
-      const date = row[xIndex];
-      const isAboveThreshold = yVal >= threshold;
-      const isInRange =
-        (!dateRange.from || date >= dateRange.from) &&
-        (!dateRange.to || date <= dateRange.to);
-      return isAboveThreshold && isInRange;
-    });
-    const x = filtered.map((r) => r[xIndex]);
-    const y = filtered.map((r) => r[yIndex]);
-    setLabels(x);
-    setAnimatedData([]);
-    setData(y);
-  };
-
-  const handleSheetChange = (e) => {
-    const sheetName = e.target.value;
-    setSelectedSheet(sheetName);
-    const file = document.querySelector("input[type='file']").files[0];
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const bstr = evt.target.result;
-      const wb = XLSX.read(bstr, { type: "binary" });
-      loadSheet(wb, sheetName);
-    };
-    reader.readAsBinaryString(file);
-  };
-
-  const chartData = {
-    labels: labels.slice(0, animatedData.length),
-    datasets: [
-      {
-        label: "Excel Data",
-        data: animatedData,
-        backgroundColor: "rgba(62, 149, 205, 0.5)",
-        borderColor: "#3e95cd",
-        fill: true,
-      },
-    ],
-  };
-
-  const renderChart = () => {
-    switch (chartType) {
-      case "bar":
-        return <Bar ref={chartRef} data={chartData} options={{ animation: false }} />;
-      case "pie":
-        return <Pie ref={chartRef} data={chartData} options={{ animation: false }} />;
-      default:
-        return <Line ref={chartRef} data={chartData} options={{ animation: false }} />;
-    }
-  };
-
-  const saveChartAsImage = () => {
-    const canvas = document.querySelector("canvas");
-    html2canvas(canvas).then((canvas) => {
-      canvas.toBlob((blob) => saveAs(blob, "chart.png"));
-    });
-  };
-
-  const saveChartAsGIF = () => {
-    const capturer = new CCapture({ format: "gif", framerate: 10 });
-    const canvas = document.querySelector("canvas");
-    capturer.start();
-    let i = 0;
-    const interval = setInterval(() => {
-      capturer.capture(canvas);
-      i++;
-      if (i >= 60) {
-        clearInterval(interval);
-        capturer.stop();
-        capturer.save();
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Smart Portfolio Dashboard</title>
+    <style>
+      :root {
+        --bg-1: #070b1a;
+        --bg-2: #0c1430;
+        --glass: rgba(255, 255, 255, 0.1);
+        --line: rgba(255, 255, 255, 0.24);
+        --text: #eaf0ff;
+        --muted: #b2bddb;
+        --accent: #8f7bff;
+        --accent-2: #2ad4ff;
+        --ok: #53f58f;
       }
-    }, 100);
-  };
 
-  const downloadCSV = () => {
-    const ws = XLSX.utils.aoa_to_sheet([["X", "Y"], ...labels.map((x, i) => [x, data[i]])]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "ChartData");
-    XLSX.writeFile(wb, "chart_data.xlsx");
-  };
+      * { box-sizing: border-box; }
 
-  const handleJSONUpload = (e) => {
-    const file = e.target.files[0];
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const json = JSON.parse(evt.target.result);
-      const keys = Object.keys(json[0]);
-      const values = json.map(Object.values);
-      setRawData(values);
-      applyFilters(values);
-    };
-    reader.readAsText(file);
-  };
+      body {
+        margin: 0;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+        color: var(--text);
+        min-height: 100vh;
+        background:
+          radial-gradient(1200px 700px at 10% -10%, #203778 0%, transparent 55%),
+          radial-gradient(1000px 500px at 100% 0%, #1a0f55 0%, transparent 55%),
+          linear-gradient(140deg, var(--bg-1), var(--bg-2));
+        overflow-x: hidden;
+      }
 
-  return (
-    <div className="min-h-screen bg-gray-100 p-4">
-      <motion.div
-        className="max-w-xl mx-auto bg-white p-6 rounded-2xl shadow-xl"
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6 }}
-        style={{ filter: "blur(0.3px)" }}
-      >
-        <h2 className="text-2xl font-bold mb-4 text-center">Excel to Motion Chart</h2>
+      .orbs, .grid {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
 
-        <input type="file" accept=".xlsx, .xls, .csv" onChange={handleFileUpload} className="mb-2 w-full" />
-        <input type="file" accept=".json" onChange={handleJSONUpload} className="mb-4 w-full" />
+      .grid {
+        background-image:
+          linear-gradient(rgba(255,255,255,0.06) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255,255,255,0.06) 1px, transparent 1px);
+        background-size: 48px 48px;
+        mask-image: radial-gradient(circle at center, black 35%, transparent 90%);
+        opacity: 0.4;
+      }
 
-        {sheets.length > 1 && (
-          <select className="mb-4 w-full" value={selectedSheet} onChange={handleSheetChange}>
-            {sheets.map((sheet, i) => (
-              <option key={i} value={sheet}>{sheet}</option>
-            ))}
-          </select>
-        )}
+      .orb {
+        position: absolute;
+        border-radius: 999px;
+        filter: blur(18px);
+        opacity: 0.55;
+        animation: float 12s ease-in-out infinite;
+      }
 
-        <div className="grid grid-cols-2 gap-2 mb-4">
-          <button onClick={() => setPlaying(!playing)} className="bg-blue-500 text-white rounded-xl py-1">
-            {playing ? "Pause" : "Play"}
-          </button>
-          <button onClick={() => setAnimatedData([])} className="bg-yellow-500 text-white rounded-xl py-1">
-            Rewind
-          </button>
-        </div>
+      .orb.one { width: 260px; height: 260px; background: #4ac1ff; left: 8%; top: 16%; }
+      .orb.two { width: 320px; height: 320px; background: #8e7bff; right: 12%; top: 24%; animation-delay: 2s; }
+      .orb.three { width: 180px; height: 180px; background: #3effa0; left: 54%; bottom: 10%; animation-delay: 4s; }
 
-        <div className="mb-4">
-          <label>Chart Type:</label>
-          <select value={chartType} onChange={(e) => setChartType(e.target.value)} className="w-full">
-            <option value="line">Line</option>
-            <option value="bar">Bar</option>
-            <option value="pie">Pie</option>
-          </select>
-        </div>
+      .container {
+        width: min(1120px, 94%);
+        margin: 2.2rem auto 3rem;
+        position: relative;
+        z-index: 2;
+      }
 
-        <div className="mb-2">
-          <label>X Index: </label>
-          <input type="number" value={xIndex} onChange={(e) => setXIndex(Number(e.target.value))} className="w-full" />
-        </div>
-        <div className="mb-2">
-          <label>Y Index: </label>
-          <input type="number" value={yIndex} onChange={(e) => setYIndex(Number(e.target.value))} className="w-full" />
-        </div>
+      .glass {
+        background: var(--glass);
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        box-shadow: 0 10px 50px rgba(0,0,0,0.3);
+      }
 
-        <div className="mb-2">
-          <label>Threshold (Y ≥):</label>
-          <input type="number" value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} className="w-full" />
-        </div>
+      .hero {
+        padding: 1.5rem;
+        display: grid;
+        gap: 1rem;
+        grid-template-columns: 1.5fr 1fr;
+        animation: rise .9s ease both;
+      }
 
-        <div className="mb-4">
-          <label>Date Range (From - To):</label>
-          <input type="text" placeholder="YYYY-MM-DD" className="w-full mb-1" value={dateRange.from} onChange={(e) => setDateRange((prev) => ({ ...prev, from: e.target.value }))} />
-          <input type="text" placeholder="YYYY-MM-DD" className="w-full" value={dateRange.to} onChange={(e) => setDateRange((prev) => ({ ...prev, to: e.target.value }))} />
-        </div>
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: .5rem;
+        border: 1px solid rgba(255,255,255,.35);
+        border-radius: 999px;
+        font-size: .78rem;
+        color: var(--muted);
+        padding: .25rem .8rem;
+      }
 
-        <div className="flex justify-around mb-4">
-          <button onClick={saveChartAsImage} className="bg-green-500 text-white rounded-xl px-4 py-1">Save PNG</button>
-          <button onClick={saveChartAsGIF} className="bg-purple-500 text-white rounded-xl px-4 py-1">Save GIF</button>
-          <button onClick={downloadCSV} className="bg-gray-600 text-white rounded-xl px-4 py-1">Export Data</button>
-        </div>
+      h1 { margin: .6rem 0; line-height: 1.1; font-size: clamp(2rem, 4.5vw, 3.2rem); }
+      p { color: var(--muted); line-height: 1.6; margin: .35rem 0 1rem; }
 
-        <div className="bg-white p-2 rounded-xl shadow-md">
-          {renderChart()}
-        </div>
-      </motion.div>
+      .cta {
+        display: flex; flex-wrap: wrap; gap: .7rem;
+      }
+
+      .btn {
+        text-decoration: none;
+        color: white;
+        font-weight: 600;
+        border: 1px solid rgba(255,255,255,.3);
+        border-radius: 12px;
+        padding: .65rem .95rem;
+        transition: .25s;
+      }
+
+      .btn.primary { background: linear-gradient(125deg, var(--accent), var(--accent-2)); border: none; }
+      .btn:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(0,0,0,.25); }
+
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: .7rem;
+      }
+
+      .stat {
+        padding: 1rem;
+        border-radius: 16px;
+        border: 1px solid rgba(255,255,255,.2);
+        background: rgba(255,255,255,.05);
+        animation: pulse 4s ease-in-out infinite;
+      }
+
+      .stat b { display: block; font-size: 1.8rem; margin-bottom: .2rem; }
+      .sections {
+        margin-top: 1rem;
+        display: grid;
+        grid-template-columns: repeat(12, 1fr);
+        gap: .95rem;
+      }
+
+      .card {
+        padding: 1rem;
+        position: relative;
+        overflow: hidden;
+        animation: rise .8s ease both;
+      }
+
+      .card::after {
+        content: "";
+        position: absolute;
+        width: 220px;
+        height: 220px;
+        border-radius: 999px;
+        background: radial-gradient(circle, rgba(255,255,255,.2), transparent 60%);
+        right: -100px;
+        top: -80px;
+      }
+
+      .card h3 { margin: 0 0 .4rem; }
+      .card ul { margin: .5rem 0 0; padding-left: 1.1rem; color: var(--muted); }
+      .card li { margin: .35rem 0; }
+
+      .segment-link {
+        color: #d5deff;
+        text-decoration: none;
+        border-bottom: 1px dashed rgba(213,222,255,.5);
+      }
+
+      .summary { grid-column: span 7; }
+      .quicklinks { grid-column: span 5; }
+      .experience, .projects, .education, .activities { grid-column: span 6; }
+
+      .ticker {
+        margin-top: 1rem;
+        overflow: hidden;
+        border-radius: 14px;
+        border: 1px solid rgba(255,255,255,.25);
+      }
+
+      .ticker-track {
+        display: flex;
+        width: max-content;
+        animation: scroll 20s linear infinite;
+      }
+
+      .tag {
+        padding: .65rem 1rem;
+        border-right: 1px solid rgba(255,255,255,.2);
+        color: #c6d1f2;
+        white-space: nowrap;
+      }
+
+      @keyframes float {
+        0%, 100% { transform: translateY(0) translateX(0); }
+        50% { transform: translateY(-18px) translateX(10px); }
+      }
+
+      @keyframes rise {
+        from { opacity: 0; transform: translateY(16px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+
+      @keyframes pulse {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-2px); }
+      }
+
+      @keyframes scroll {
+        from { transform: translateX(0); }
+        to { transform: translateX(-50%); }
+      }
+
+      @media (max-width: 930px) {
+        .hero { grid-template-columns: 1fr; }
+        .summary, .quicklinks, .experience, .projects, .education, .activities { grid-column: span 12; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="orbs" aria-hidden="true">
+      <div class="orb one"></div>
+      <div class="orb two"></div>
+      <div class="orb three"></div>
     </div>
-  );
-}
+    <div class="grid" aria-hidden="true"></div>
+
+    <main class="container">
+      <section class="hero glass">
+        <div>
+          <span class="pill">🚀 Smart Portfolio Dashboard</span>
+          <h1>Hi, I'm Your Name — Product Builder, Engineer & Domain Strategist</h1>
+          <p>
+            A clean, modern landing dashboard to present your impact at a glance.
+            Explore my journey, verified qualifications, selected projects, and domain-driven initiatives.
+          </p>
+          <div class="cta">
+            <a href="#projects" class="btn primary">View Projects</a>
+            <a href="#experience" class="btn">Experience Timeline</a>
+            <a href="#contact" class="btn">Contact</a>
+          </div>
+        </div>
+
+        <div class="stats">
+          <article class="stat"><b>6+</b><span>Years Experience</span></article>
+          <article class="stat"><b>30+</b><span>Projects Delivered</span></article>
+          <article class="stat"><b>12</b><span>Certifications</span></article>
+          <article class="stat"><b>4</b><span>Domains Served</span></article>
+        </div>
+      </section>
+
+      <section class="sections">
+        <article class="card glass summary">
+          <h3>📊 Summary Dashboard</h3>
+          <p>
+            Results-focused profile with strengths in full-stack development, data-driven decision systems,
+            and customer-first digital experiences.
+          </p>
+          <ul>
+            <li>Core stack: JavaScript/TypeScript, React, Node, Python, SQL.</li>
+            <li>Special focus: analytics, workflow automation, scalable architecture.</li>
+            <li>Soft strengths: leadership, mentoring, communication, execution.</li>
+          </ul>
+        </article>
+
+        <article class="card glass quicklinks">
+          <h3>🔗 Web Page Segments</h3>
+          <ul>
+            <li><a class="segment-link" href="#experience">Experience & Career Journey</a></li>
+            <li><a class="segment-link" href="#education">Qualifications & Education</a></li>
+            <li><a class="segment-link" href="#projects">Project Portfolio</a></li>
+            <li><a class="segment-link" href="#activities">Domain Activities & Community</a></li>
+            <li><a class="segment-link" href="#contact">Contact & Collaboration</a></li>
+          </ul>
+        </article>
+
+        <article id="experience" class="card glass experience">
+          <h3>💼 Experience</h3>
+          <ul>
+            <li>Senior Engineer — Built high-scale dashboards and automation workflows.</li>
+            <li>Team Lead — Managed cross-functional delivery across product and tech.</li>
+            <li>Consultant — Helped organizations modernize legacy platforms.</li>
+          </ul>
+        </article>
+
+        <article id="projects" class="card glass projects">
+          <h3>🧠 Projects</h3>
+          <ul>
+            <li>AI Recommendation Engine for smarter customer engagement.</li>
+            <li>Real-time KPI Command Center for operations leadership.</li>
+            <li>Workflow Platform reducing manual effort by 60%.</li>
+          </ul>
+        </article>
+
+        <article id="education" class="card glass education">
+          <h3>🎓 Qualifications</h3>
+          <ul>
+            <li>Bachelor/Master in relevant field.</li>
+            <li>Cloud, architecture, and product certifications.</li>
+            <li>Continuous upskilling in AI and data engineering.</li>
+          </ul>
+        </article>
+
+        <article id="activities" class="card glass activities">
+          <h3>🌐 Domain Activities</h3>
+          <ul>
+            <li>Speaker in meetups and tech communities.</li>
+            <li>Mentor for junior engineers and students.</li>
+            <li>Contributor to open-source and knowledge sharing.</li>
+          </ul>
+        </article>
+      </section>
+
+      <section class="ticker glass" id="contact">
+        <div class="ticker-track" aria-label="skills and contact ticker">
+          <span class="tag">📬 yourname@email.com</span>
+          <span class="tag">🔗 linkedin.com/in/yourname</span>
+          <span class="tag">💻 github.com/yourname</span>
+          <span class="tag">⚡ Available for freelance, contract, and full-time roles</span>
+          <span class="tag">📬 yourname@email.com</span>
+          <span class="tag">🔗 linkedin.com/in/yourname</span>
+          <span class="tag">💻 github.com/yourname</span>
+          <span class="tag">⚡ Available for freelance, contract, and full-time roles</span>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
